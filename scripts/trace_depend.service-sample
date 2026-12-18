@@ -1,0 +1,16 @@
+
+[Unit]
+Description=trace_depend service
+After=network.target
+StartLimitIntervalSec=10
+
+[Service]
+Type=simple
+Restart=always
+RestartSec=30
+User=root
+ExecStart=/usr/bin/trace_depend
+
+[Install]
+WantedBy=multi-user.target
+

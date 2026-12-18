@@ -1,0 +1,15 @@
+
+*~
+*.swp
+*.conf
+*.log
+*.ini
+*.bak
+*.json
+
+/trace_depend*
+/dist
+/docs
+
+!trace_depend.go
+!trace_depend_test.go
