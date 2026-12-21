@@ -7,16 +7,32 @@ any package manager.
 
 ## Build
 
-	make build
-	./trace_depend help
+	make install    # puts trcd in ~/.local/bin, set BINDIR to change
+	trcd help
+
+`make build` leaves a `trace_depend` binary in this folder instead.
 
 ## Usage
 
-	trace_depend list [flags] [dir...]
-	trace_depend tree [flags] -n NAME [dir...]
-	trace_depend why  [flags] -from NAME -to NAME [dir...]
-	trace_depend dot  [flags] [dir...]
-	trace_depend html [flags] [-lock] [dir...] > graph.html
+	trcd list [dir...]
+	trcd tree [NAME [dir...]]
+	trcd why  FROM TO [dir...]
+	trcd dot  [dir...]
+	trcd html [dir...] > graph.html
+
+| Flag | Commands | Meaning |
+|---|---|---|
+| `-p` | all | production only, hide dev dependencies |
+| `-e ECO` | all | limit name lookup to one ecosystem |
+| `-skip a,b` | all | extra folder names to skip |
+| `-r` | tree | who needs NAME |
+| `-d N` | tree, why | stop after N levels |
+| `-max N` | why | print at most N paths, 10 if unset |
+| `-l` | html | add links from lock files |
+
+Flags can go anywhere after the command. `tree` without a NAME shows
+the project in the current folder. With arguments, the first one is
+the NAME and the rest are folders.
 
 Without a `dir`, the current folder is scanned. Give several to scan
 several projects into one graph.
@@ -27,22 +43,22 @@ same node. That is how a dependency crosses folders.
 Examples:
 
 	# every project found, with how many local projects use it
-	trace_depend list ~/code/zapcore ~/code/zapstore
+	trcd list ~/code/zapcore ~/code/zapstore
 
 	# what zapstore needs, without dev dependencies
-	trace_depend tree -n zapstore -nodev ~/code
+	trcd tree zapstore -p ~/code
 
 	# who needs zapcore
-	trace_depend tree -r -n zapcore ~/code
+	trcd tree zapcore -r ~/code
 
 	# why does this project end up with minimatch
-	trace_depend why -from stubnx -to minimatch ~/code/stubnx
+	trcd why stubnx minimatch ~/code/stubnx
 
 	# whole graph for Graphviz
-	trace_depend dot ~/code | dot -Tsvg > deps.svg
+	trcd dot ~/code | dot -Tsvg > deps.svg
 
 	# one HTML page, no tools needed to open it
-	trace_depend html ~/code/zapcore ~/code/zapstore > graph.html
+	trcd html ~/code/zapcore ~/code/zapstore > graph.html
 
 `html` writes one self-contained file, drawn like the graph view in
 Obsidian. Each package is a dot and each requirement is an arrow that
@@ -56,7 +72,7 @@ the same links.
 Three checkboxes filter the graph: external packages, dev, and
 platform (`php`, `ext-*`). With two or more local projects, external
 packages start hidden so the links between projects stay readable.
-Only links from manifests are drawn. Add `-lock` to include links from
+Only links from manifests are drawn. Add `-l` to include links from
 lock files, which can mean hundreds of dots. 513 dots settle in about
 1.7 seconds (median of 5 runs) on one machine. 2,000 dots took 7 to 18
 seconds in an earlier version and have not been measured again.
@@ -64,9 +80,9 @@ seconds in an earlier version and have not been measured again.
 `testdata/shop` has five Go modules to try it on. Four need each
 other and `lonely` does not.
 
-	trace_depend html testdata/shop > shop.html
+	trcd html testdata/shop > shop.html
 
-`-n zapcore` matches `bfitech/zapcore`. When a name exists in several
+`zapcore` matches `bfitech/zapcore`. When a name exists in several
 ecosystems, add `-e npm` or write `npm:core`.
 
 In a tree, `[locked X]` is the version the lock file resolved. `(*)`

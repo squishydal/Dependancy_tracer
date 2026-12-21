@@ -110,6 +110,15 @@ build:
 	@# quick build for development
 	go build -o trace_depend ./cmd/trace_depend
 
+### install
+
+# where the short command goes
+BINDIR ?= $(HOME)/.local/bin
+
+install:
+	@mkdir -p $(BINDIR)
+	go build -o $(BINDIR)/trcd ./cmd/trace_depend
+
 ### dist
 
 dist-gccgo:
@@ -370,4 +379,4 @@ clean:
 
 ### phony
 
-.PHONY: dist
+.PHONY: dist install

@@ -7,4 +7,4 @@ core -> util
 lonely requires only external packages, so no project links to it
 and it links to no project.
 
-	trace_depend html testdata/shop > shop.html
+	trcd html testdata/shop > shop.html

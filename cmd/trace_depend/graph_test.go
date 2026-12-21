@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -399,50 +400,136 @@ func TestPathsDepthLimit(t *testing.T) {
 	}
 }
 
-func TestRunCommands(t *testing.T) {
+// runFixture writes three composer projects: app needs lib and, for
+// development, devtool. lib needs deep. The lock of app adds locked.
+func runFixture(t *testing.T) string {
+	t.Helper()
 	root := t.TempDir()
 	writeFile(t, root, "app/composer.json", `{
 		"name": "acme/app",
-		"require": {"acme/lib": "^2"}
+		"require": {"acme/lib": "^2"},
+		"require-dev": {"acme/devtool": "^1"}
 	}`)
-	writeFile(t, root, "lib/composer.json", `{"name": "acme/lib"}`)
+	writeFile(t, root, "app/composer.lock", `{"packages": [{
+		"name": "acme/lib", "version": "2.0.0",
+		"require": {"acme/locked": "^3"}
+	}]}`)
+	writeFile(t, root, "lib/composer.json", `{
+		"name": "acme/lib",
+		"require": {"acme/deep": "^4"}
+	}`)
+	return root
+}
 
-	for _, tc := range []struct {
-		args []string
-		code int
-		out  string
-	}{
-		{[]string{"tree", "-n", "app", "ROOT"}, 0, "acme/lib ^2"},
-		{[]string{"tree", "-r", "-n", "lib", "ROOT"}, 0, "acme/app"},
-		{[]string{"why", "-from", "app", "-to", "lib", "ROOT"}, 0,
-			"acme/app -> acme/lib ^2"},
-		{[]string{"why", "-from", "lib", "-to", "app", "ROOT"}, 1,
-			"does not depend on"},
-		{[]string{"list", "ROOT"}, 0, "acme/lib"},
-		{[]string{"html", "ROOT"}, 0, "<svg"},
-		{[]string{"dot", "ROOT"}, 0,
-			`"composer:acme/app" -> "composer:acme/lib"`},
-		{[]string{"tree", "ROOT"}, 2, ""},
-		{[]string{"tree", "-n", "nope", "ROOT"}, 1, ""},
-		{[]string{"why", "-from", "app", "ROOT"}, 2, ""},
-		{[]string{"bogus"}, 2, ""},
-		{[]string{}, 2, ""},
-		{[]string{"help"}, 0, ""},
-		{[]string{"version"}, 0, "version"},
-	} {
+type runCase struct {
+	args []string
+	code int
+	out  string
+	// not must be absent from stdout, unless empty.
+	not string
+}
+
+// checkRun runs each case, with ROOT standing for root.
+func checkRun(t *testing.T, root string, cases []runCase) {
+	t.Helper()
+	for _, tc := range cases {
 		args := append([]string(nil), tc.args...)
 		for i, a := range args {
-			if a == "ROOT" {
-				args[i] = root
-			}
+			args[i] = strings.Replace(a, "ROOT", root, 1)
 		}
 		var out, errb bytes.Buffer
 		code := Run(args, &out, &errb)
-		if code != tc.code || !strings.Contains(out.String(), tc.out) {
-			t.Errorf("%v: code=%d out=%q, want code %d with %q",
-				tc.args, code, out.String(), tc.code, tc.out)
+		got := out.String()
+		if code != tc.code || !strings.Contains(got, tc.out) ||
+			(tc.not != "" && strings.Contains(got, tc.not)) {
+			t.Errorf("%v: code=%d out=%q err=%q, "+
+				"want code %d with %q without %q", tc.args,
+				code, got, errb.String(), tc.code, tc.out, tc.not)
 		}
 	}
+}
+
+func TestRunCommands(t *testing.T) {
+	checkRun(t, runFixture(t), []runCase{
+		{args: []string{"tree", "app", "ROOT"}, out: "acme/devtool"},
+		{args: []string{"tree", "lib", "-r", "ROOT"}, out: "acme/app"},
+		{args: []string{"why", "app", "lib", "ROOT"},
+			out: "acme/app -> acme/lib ^2"},
+		{args: []string{"why", "lib", "app", "ROOT"}, code: 1,
+			out: "does not depend on"},
+		{args: []string{"list", "ROOT"}, out: "acme/lib"},
+		{args: []string{"html", "ROOT"}, out: "<svg",
+			not: "acme/locked"},
+		{args: []string{"dot", "ROOT"},
+			out: `"composer:acme/app" -> "composer:acme/lib"`},
+		{args: []string{"tree", "nope", "ROOT"}, code: 1},
+		{args: []string{"why", "app"}, code: 2},
+		{args: []string{"bogus"}, code: 2},
+		{args: []string{}, code: 2},
+		{args: []string{"help"}},
+		{args: []string{"version"}, out: "version"},
+	})
+}
+
+func TestRunShortFlagsWorkAnywhere(t *testing.T) {
+	checkRun(t, runFixture(t), []runCase{
+		{args: []string{"tree", "app", "ROOT", "-p"},
+			out: "acme/lib", not: "acme/devtool"},
+		{args: []string{"tree", "-p", "app", "ROOT"},
+			out: "acme/lib", not: "acme/devtool"},
+		{args: []string{"tree", "app", "ROOT"}, out: "acme/deep"},
+		{args: []string{"tree", "app", "-d", "1", "ROOT"},
+			out: "acme/lib", not: "acme/deep"},
+		{args: []string{"why", "app", "deep", "ROOT", "-d", "1"},
+			code: 1, out: "does not depend on"},
+		{args: []string{"html", "ROOT", "-l"}, out: "acme/locked"},
+	})
+}
+
+func TestRunRejectsOldFlags(t *testing.T) {
+	checkRun(t, runFixture(t), []runCase{
+		{args: []string{"tree", "-n", "app", "ROOT"}, code: 2},
+		{args: []string{"why", "-from", "app", "-to", "lib"}, code: 2},
+		{args: []string{"tree", "app", "ROOT", "-nodev"}, code: 2},
+		{args: []string{"tree", "app", "ROOT", "-depth", "1"}, code: 2},
+		{args: []string{"html", "ROOT", "-lock"}, code: 2},
+	})
+}
+
+// chdir moves into dir until the test ends.
+func chdir(t *testing.T, dir string) {
+	t.Helper()
+	old, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chdir(old) })
+}
+
+func TestRunTreeWithoutNameUsesThisFolder(t *testing.T) {
+	root := runFixture(t)
+	writeFile(t, root, "two/composer.json", `{"name": "acme/two"}`)
+	writeFile(t, root, "two/package.json", `{"name": "two"}`)
+
+	chdir(t, filepath.Join(root, "app"))
+	checkRun(t, root, []runCase{
+		{args: []string{"tree"}, out: "acme/app"},
+		{args: []string{"tree", "-p"},
+			out: "acme/lib", not: "acme/devtool"},
+	})
+
+	// no manifest directly here, only in the folders below
+	chdir(t, root)
+	checkRun(t, root, []runCase{{args: []string{"tree"}, code: 1}})
+
+	chdir(t, filepath.Join(root, "two"))
+	checkRun(t, root, []runCase{
+		{args: []string{"tree"}, code: 1},
+		{args: []string{"tree", "-e", "npm"}, out: "two"},
+	})
 }
 
 // pageData pulls the JSON out of the script tag of a page.
