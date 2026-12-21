@@ -1,24 +1,9 @@
-// command trace_depend provides main CLI.
+// command trace_depend reads dependency manifests of many languages
+// from one or more folders and shows who depends on whom.
 package main
 
-import (
-	"flag"
-	"fmt"
-	"os"
-
-	"go.bfi.io/yourorg/trace_depend"
-)
+import "os"
 
 func main() {
-	showVersion := flag.Bool("v", false, "Show version and exit.")
-	flag.Parse()
-
-	dummy := trace_depend.NewDummy("hello world")
-	if *showVersion {
-		fmt.Printf("trace_depend version: %s, revision: %s\n",
-			trace_depend.Version, trace_depend.Revision)
-		os.Exit(0)
-	}
-
-	fmt.Println(dummy.Path)
+	os.Exit(Run(os.Args[1:], os.Stdout, os.Stderr))
 }

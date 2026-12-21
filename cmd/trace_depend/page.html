@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dependency graph</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --surface: #ffffff; --page: #f9f9f9;
+  --ink: #191919; --ink2: #666666;
+  --grid: #e7e7e7; --line: #c2c2c2; --edge: #b4b4b4;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600;
+  --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #191919; --page: #0b0b0b;
+    --ink: #efefef; --ink2: #9c9c9c;
+    --grid: #303030; --line: #474747; --edge: #5c5c5c;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+    --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; padding: 24px; background: var(--page); color: var(--ink);
+  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.card {
+  background: var(--surface); border: 1px solid var(--grid);
+  border-radius: 8px; padding: 16px 20px;
+}
+h1 { margin: 0 0 2px; font-size: 18px; font-weight: 600; }
+.sub, .legend, .hint { color: var(--ink2); }
+.sub { margin: 0 0 12px; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin-bottom: 10px; }
+.filters label { display: inline-flex; align-items: center; gap: 6px; color: var(--ink2); }
+.filters label[hidden] { display: none; }
+input[type=search] {
+  width: 240px; padding: 6px 10px; font: inherit; color: var(--ink);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+}
+button {
+  padding: 5px 12px; font: inherit; color: var(--ink); cursor: pointer;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+}
+button:hover { background: var(--grid); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 12px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend svg { display: block; }
+#graph {
+  display: block; width: 100%; height: 64vh; min-height: 460px;
+  border-top: 1px solid var(--grid); touch-action: none; cursor: grab;
+}
+#graph.panning { cursor: grabbing; }
+.node { cursor: pointer; outline: none; }
+.node .local { fill: var(--c); stroke: var(--surface); stroke-width: 1.5; }
+.node .ext { fill: var(--surface); stroke: var(--c); stroke-width: 2; }
+.node:focus-visible .ring { stroke: var(--ink); }
+.ring { fill: none; stroke: transparent; stroke-width: 1.5; }
+.node.sel .ring { stroke: var(--ink); }
+.label {
+  display: none; fill: var(--ink); font-size: var(--fs, 12px); pointer-events: none;
+  paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round;
+}
+.node.lbl .label { display: block; }
+.node.sel .label { font-weight: 600; }
+.edge {
+  stroke: var(--edge); stroke-width: 1.2; vector-effect: non-scaling-stroke;
+  marker-end: url(#arr);
+}
+.edge.dev { stroke-dasharray: 4 3; }
+.edge.hot { stroke: var(--ink); stroke-width: 1.8; marker-end: url(#arrhot); }
+.edge.dim { opacity: 0.1; }
+.node.dim { opacity: 0.18; }
+#tip {
+  position: fixed; z-index: 10; max-width: 460px; padding: 8px 10px;
+  background: var(--surface); color: var(--ink); pointer-events: none;
+  border: 1px solid var(--line); border-radius: 6px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18); font-size: 12px;
+}
+#tip[hidden] { display: none; }
+#tip .t { font-weight: 600; font-size: 13px; }
+#tip .s, #tip .h { color: var(--ink2); }
+#tip .h { margin-top: 6px; }
+details { margin-top: 14px; }
+summary { cursor: pointer; color: var(--ink2); }
+table { border-collapse: collapse; margin-top: 8px; font-size: 12px; }
+th, td { text-align: left; padding: 3px 14px 3px 0; border-bottom: 1px solid var(--grid); }
+th { color: var(--ink2); font-weight: 500; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Dependency graph</h1>
+  <p class="sub" id="summary"></p>
+  <div class="filters">
+    <input type="search" id="q" placeholder="Find a package" aria-label="Find a package">
+    <label id="l-ext"><input type="checkbox" id="f-ext"> external packages</label>
+    <label id="l-dev"><input type="checkbox" id="f-dev"> dev</label>
+    <label id="l-plat"><input type="checkbox" id="f-plat"> platform (php, ext-*)</label>
+    <button id="fit" type="button">Fit</button>
+    <button id="shake" type="button">Re-layout</button>
+  </div>
+  <div class="filters hint">Drag a dot to move it, drag the background to pan, scroll to zoom. Hover or focus a dot to light up its links. Click to pin. Esc clears.</div>
+  <div class="legend" id="legend"></div>
+  <svg id="graph" role="img" aria-label="Dependency graph. The table view below lists the same links."></svg>
+  <noscript>This page needs JavaScript to draw the graph.</noscript>
+  <details>
+    <summary>Table view</summary>
+    <table id="table"></table>
+  </details>
+</div>
+<div id="tip" hidden></div>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+(() => {
+const data = JSON.parse(document.getElementById('data').textContent);
+const ECOS = ['npm', 'composer', 'go', 'pypi', 'cargo', 'gem', 'maven', 'nuget'];
+const SVGNS = 'http://www.w3.org/2000/svg';
+const svg = document.getElementById('graph');
+const tip = document.getElementById('tip');
+
+const slot = eco => {
+  const i = ECOS.indexOf(eco);
+  return i < 0 ? 'var(--ink2)' : 'var(--s' + (i + 1) + ')';
+};
+function el(tag, attrs, parent) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function html(tag, text, parent, cls) {
+  const e = document.createElement(tag);
+  e.textContent = text;
+  if (cls) e.className = cls;
+  if (parent) parent.appendChild(e);
+  return e;
+}
+
+// Model. An edge from a to b means a requires b.
+const allNodes = data.nodes.map(n => ({ ...n, in: [], out: [], deg: 0 }));
+const byId = new Map(allNodes.map(n => [n.id, n]));
+const allEdges = [];
+for (const e of data.edges) {
+  const a = byId.get(e.from), b = byId.get(e.to);
+  if (!a || !b || a === b) continue;
+  allEdges.push({ ...e, a, b });
+}
+const nLocal = allNodes.filter(n => n.local).length;
+const filters = { ext: nLocal < 2, dev: true, plat: false };
+
+// A fixed seed keeps the first layout the same on every open.
+let seed = 7;
+const rand = () => {
+  seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
+// Force layout. Every pair of dots pushes apart. Each link pulls its
+// two dots together. A weak pull to the middle keeps separate groups
+// in view.
+const PUSH = 900, LINK = 96, GRAVITY = 0.12, CUTOFF2 = 640 * 640;
+// Once the layout has cooled, it stops when no dot moves more than
+// MOVE in one step. Further frames are not visible.
+let maxMove = 0;
+const MOVE = 0.2;
+let alpha = 0, running = false, frames = 0, touched = false;
+function step() {
+  alpha += -alpha * 0.0228;
+  const N = vNodes;
+  for (let i = 0; i < N.length; i++) {
+    const a = N[i];
+    for (let j = i + 1; j < N.length; j++) {
+      const b = N[j];
+      let dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy;
+      if (d2 > CUTOFF2) continue;
+      if (d2 < 1) { dx = rand() - 0.5; dy = rand() - 0.5; d2 = dx * dx + dy * dy + 0.01; }
+      const w = PUSH * alpha / d2;
+      a.vx -= dx * w; a.vy -= dy * w; b.vx += dx * w; b.vy += dy * w;
+    }
+  }
+  for (const e of vEdges) {
+    const a = e.a, b = e.b;
+    let dx = b.x + b.vx - a.x - a.vx, dy = b.y + b.vy - a.y - a.vy;
+    const len = Math.sqrt(dx * dx + dy * dy) || 1;
+    const f = (len - LINK) / len * alpha / Math.min(a.vdeg, b.vdeg);
+    dx *= f; dy *= f;
+    const bias = a.vdeg / (a.vdeg + b.vdeg);
+    b.vx -= dx * bias; b.vy -= dy * bias;
+    a.vx += dx * (1 - bias); a.vy += dy * (1 - bias);
+  }
+  let moved = 0;
+  for (const n of N) {
+    n.vx -= n.x * GRAVITY * alpha; n.vy -= n.y * GRAVITY * alpha;
+    if (n.fx != null) { n.x = n.fx; n.y = n.fy; n.vx = n.vy = 0; continue; }
+    n.vx *= 0.6; n.vy *= 0.6;
+    n.x += n.vx; n.y += n.vy;
+    moved = Math.max(moved, Math.abs(n.vx), Math.abs(n.vy));
+  }
+  maxMove = moved;
+}
+
+// View: one group carries pan and zoom.
+const defs = el('defs', {}, svg);
+for (const [id, fill] of [['arr', 'var(--edge)'], ['arrhot', 'var(--ink)']]) {
+  const m = el('marker', { id, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 8,
+    markerHeight: 8, orient: 'auto', markerUnits: 'userSpaceOnUse' }, defs);
+  el('path', { d: 'M0 1 L9 5 L0 9 z', fill }, m);
+}
+const view = el('g', {}, svg);
+const tf = { x: 0, y: 0, k: 1 };
+// Labels grow a little when zoomed out so they stay readable.
+const applyTf = () => {
+  view.setAttribute('transform', 'translate(' + tf.x + ',' + tf.y + ') scale(' + tf.k + ')');
+  view.style.setProperty('--fs', 12 / Math.min(1, Math.max(tf.k, 0.6)) + 'px');
+};
+const toWorld = ev => {
+  const r = svg.getBoundingClientRect();
+  return { x: (ev.clientX - r.left - tf.x) / tf.k, y: (ev.clientY - r.top - tf.y) / tf.k };
+};
+function fit() {
+  if (!vNodes.length) return;
+  const r = svg.getBoundingClientRect();
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const n of vNodes) {
+    x0 = Math.min(x0, n.x - n.r); x1 = Math.max(x1, n.x + n.r);
+    y0 = Math.min(y0, n.y - n.r); y1 = Math.max(y1, n.y + n.r);
+  }
+  const pad = 70, bw = x1 - x0 + 2 * pad, bh = y1 - y0 + 2 * pad;
+  tf.k = Math.min(r.width / bw, r.height / bh, 1.6);
+  tf.x = r.width / 2 - tf.k * (x0 + x1) / 2;
+  tf.y = r.height / 2 - tf.k * (y0 + y1) / 2;
+  applyTf(); paint();
+}
+
+// Highlight state: hover, pinned nodes, and the search box.
+let vNodes = [], vEdges = [];
+let hover = null, found = new Set(), query = '';
+const pinned = new Set();
+function paint() {
+  const act = new Set([...pinned, ...found]);
+  if (hover) act.add(hover);
+  const on = act.size > 0, near = new Set();
+  for (const e of vEdges) {
+    const hot = act.has(e.a) || act.has(e.b);
+    e.el.classList.toggle('hot', hot);
+    e.el.classList.toggle('dim', on && !hot);
+    if (hot) { near.add(e.a); near.add(e.b); }
+  }
+  for (const n of vNodes) {
+    const lit = act.has(n);
+    n.g.classList.toggle('sel', lit);
+    n.g.classList.toggle('dim', on && !near.has(n) && !lit);
+    const shared = n.vdeg >= 2;
+    n.g.classList.toggle('lbl', n.local || shared || tf.k >= 1.5 ||
+      (on && (lit || near.has(n))));
+  }
+}
+function search() {
+  const s = query.trim().toLowerCase();
+  found = new Set(s ? vNodes.filter(n => n.label.toLowerCase().includes(s)) : []);
+}
+
+// Tooltip. Names come from manifests, so only textContent is used.
+function edgeText(e, other) {
+  return other.label + (e.constraint ? ' ' + e.constraint : '') +
+    (e.locked ? ' [locked ' + e.locked + ']' : '') +
+    (e.scope !== 'runtime' ? ' (' + e.scope + ')' : '');
+}
+function listLines(title, es, pick) {
+  if (!es.length) return [];
+  const out = [['h', title]];
+  es.slice(0, 10).forEach(e => out.push(['s', edgeText(e, pick(e))]));
+  if (es.length > 10) out.push(['s', '... and ' + (es.length - 10) + ' more']);
+  return out;
+}
+function nodeLines(n) {
+  const hid = n.deg - n.vdeg;
+  return [
+    ['t', n.label],
+    ['s', n.eco + ' \u00b7 ' + (n.local ? 'local project' : 'external package') +
+      (n.versions.length ? ' \u00b7 ' + n.versions.join(', ') : '')],
+    ...n.folders.map(f => ['s', f]),
+    ...listLines('Requires', n.out, e => e.b),
+    ...listLines('Required by', n.in, e => e.a),
+    ...(n.vdeg === 0 ? [['h', 'No links to anything shown']] : []),
+    ...(hid ? [['h', hid + ' more links are hidden by the filters']] : []),
+  ];
+}
+function showTip(lines, pt) {
+  tip.replaceChildren();
+  for (const [cls, text] of lines) html('div', text, tip, cls);
+  tip.hidden = false;
+  moveTip(pt);
+}
+function moveTip(pt) {
+  const x = Math.min(pt.clientX + 14, innerWidth - tip.offsetWidth - 8);
+  const y = Math.min(pt.clientY + 14, innerHeight - tip.offsetHeight - 8);
+  tip.style.left = Math.max(8, x) + 'px';
+  tip.style.top = Math.max(8, y) + 'px';
+}
+const hideTip = () => { tip.hidden = true; };
+const at = n => {
+  const r = n.g.getBoundingClientRect();
+  return { clientX: r.right, clientY: r.top };
+};
+function toggle(n) {
+  if (!pinned.delete(n)) pinned.add(n);
+  paint();
+}
+
+// Animation loop. It stops by itself once the layout cools.
+function render() {
+  for (const n of vNodes) n.g.setAttribute('transform', 'translate(' + n.x + ',' + n.y + ')');
+  for (const e of vEdges) {
+    const dx = e.b.x - e.a.x, dy = e.b.y - e.a.y, len = Math.sqrt(dx * dx + dy * dy) || 1;
+    const ux = dx / len, uy = dy / len;
+    e.el.setAttribute('x1', e.a.x + ux * e.a.r);
+    e.el.setAttribute('y1', e.a.y + uy * e.a.r);
+    e.el.setAttribute('x2', e.b.x - ux * (e.b.r + 2));
+    e.el.setAttribute('y2', e.b.y - uy * (e.b.r + 2));
+  }
+}
+function loop() {
+  for (let i = 0; i < 4 && alpha >= 0.001; i++) step();
+  if (alpha < 0.3 && maxMove < MOVE) alpha = 0;
+  render();
+  frames++;
+  if (!touched && frames % 6 === 0) fit();
+  if (alpha >= 0.001) { requestAnimationFrame(loop); return; }
+  running = false;
+  if (!touched) fit();
+  svg.dataset.settled = 'true';
+}
+function reheat(a) {
+  alpha = Math.max(alpha, a);
+  svg.dataset.settled = 'false';
+  if (!running) { running = true; requestAnimationFrame(loop); }
+}
+
+function draw() {
+  view.replaceChildren();
+  hover = null; hideTip();
+  const okNode = n => n.local || filters.ext;
+  vEdges = allEdges.filter(e =>
+    (filters.dev || e.scope !== 'dev') &&
+    (filters.plat || e.scope !== 'platform') && okNode(e.a) && okNode(e.b));
+  for (const n of allNodes) { n.in = []; n.out = []; }
+  for (const e of vEdges) { e.a.out.push(e); e.b.in.push(e); }
+  vNodes = allNodes.filter(n => n.local || n.in.length || n.out.length);
+  for (const n of allNodes) {
+    n.deg = allEdges.filter(e => e.a === n || e.b === n).length;
+    n.vdeg = n.in.length + n.out.length;
+    n.r = (n.local ? 6 : 4) + Math.min(10, Math.sqrt(n.vdeg) * 1.6);
+  }
+  for (const p of [...pinned]) if (!vNodes.includes(p)) pinned.delete(p);
+  placeNew();
+
+  const gEdges = el('g', {}, view), gNodes = el('g', {}, view);
+  for (const e of vEdges) {
+    e.el = el('line', { class: 'edge' + (e.scope === 'dev' ? ' dev' : '') }, gEdges);
+  }
+  // Color tells ecosystems apart up to three. Past that, say it in text.
+  const multi = new Set(vNodes.map(n => n.eco)).size > 3;
+  // A dot is named by the last part of its name. The full name is in
+  // the tooltip, and is used here when two short names collide.
+  const short = s => (s.startsWith('@') ? s : s.split('/').pop());
+  const seen = new Map();
+  for (const n of vNodes) seen.set(short(n.label), (seen.get(short(n.label)) || 0) + 1);
+  for (const n of vNodes) {
+    n.g = el('g', { class: 'node', tabindex: 0, role: 'button',
+      'aria-label': n.label + ', ' + n.eco, style: '--c:' + slot(n.eco) }, gNodes);
+    el('circle', { r: n.r + 7, fill: 'transparent' }, n.g);
+    el('circle', { r: n.r + 3, class: 'ring' }, n.g);
+    el('circle', { r: n.r, class: n.local ? 'local' : 'ext' }, n.g);
+    const t = el('text', { x: n.r + 5, y: 4, class: 'label' }, n.g);
+    const name = seen.get(short(n.label)) > 1 ? n.label : short(n.label);
+    t.textContent = name + (multi ? '  ' + n.eco : '');
+  }
+  bind();
+  search(); paint(); render(); fillTable();
+  document.getElementById('summary').textContent =
+    nLocal + ' local projects, ' + (allNodes.length - nLocal) +
+    ' external packages. An arrow points from a package to what it requires. Showing ' +
+    vEdges.length + ' of ' + allEdges.length + ' links.';
+  touched = false; frames = 0;
+  reheat(1);
+}
+
+// A node seen for the first time starts near a neighbour that is
+// already placed, or on a ring around the middle.
+function placeNew() {
+  for (const n of vNodes) {
+    if (n.x !== undefined) { n.vx = n.vy = 0; continue; }
+    const nb = [...n.in.map(e => e.a), ...n.out.map(e => e.b)].find(m => m.x !== undefined);
+    const ang = rand() * 2 * Math.PI, rad = nb ? 40 : 120 + rand() * 80;
+    n.x = (nb ? nb.x : 0) + Math.cos(ang) * rad;
+    n.y = (nb ? nb.y : 0) + Math.sin(ang) * rad;
+    n.vx = n.vy = 0;
+  }
+}
+
+// Pointer input: drag a dot, drag the background, scroll to zoom.
+let drag = null, pan = null;
+function bind() {
+  for (const n of vNodes) {
+    const on = pt => { if (drag || pan) return; hover = n; paint(); showTip(nodeLines(n), pt); };
+    const off = () => { hover = null; paint(); hideTip(); };
+    n.g.addEventListener('pointerenter', on);
+    n.g.addEventListener('pointermove', ev => { if (!drag) moveTip(ev); });
+    n.g.addEventListener('pointerleave', off);
+    n.g.addEventListener('focus', () => on(at(n)));
+    n.g.addEventListener('blur', off);
+    n.g.addEventListener('keydown', ev => {
+      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toggle(n); }
+    });
+    n.g.addEventListener('pointerdown', ev => {
+      if (ev.button !== 0) return;
+      ev.stopPropagation();
+      svg.setPointerCapture(ev.pointerId);
+      drag = { n, sx: ev.clientX, sy: ev.clientY, moved: false };
+      hideTip();
+    });
+  }
+}
+svg.addEventListener('pointerdown', ev => {
+  if (ev.target !== svg || ev.button !== 0) return;
+  svg.setPointerCapture(ev.pointerId);
+  pan = { sx: ev.clientX, sy: ev.clientY, tx: tf.x, ty: tf.y };
+  touched = true;
+  svg.classList.add('panning');
+});
+svg.addEventListener('pointermove', ev => {
+  if (drag) {
+    if (Math.hypot(ev.clientX - drag.sx, ev.clientY - drag.sy) > 3) drag.moved = true;
+    if (drag.moved) {
+      const p = toWorld(ev);
+      drag.n.fx = p.x; drag.n.fy = p.y;
+      reheat(0.3);
+    }
+  } else if (pan) {
+    tf.x = pan.tx + ev.clientX - pan.sx;
+    tf.y = pan.ty + ev.clientY - pan.sy;
+    applyTf();
+  }
+});
+function release() {
+  if (drag) {
+    if (!drag.moved) toggle(drag.n);
+    drag.n.fx = drag.n.fy = null;
+    drag = null;
+  }
+  if (pan) {
+    if (Math.hypot(pan.tx - tf.x, pan.ty - tf.y) < 3) { pinned.clear(); paint(); }
+    pan = null;
+    svg.classList.remove('panning');
+  }
+}
+svg.addEventListener('pointerup', release);
+svg.addEventListener('pointercancel', release);
+svg.addEventListener('wheel', ev => {
+  ev.preventDefault();
+  const r = svg.getBoundingClientRect();
+  const mx = ev.clientX - r.left, my = ev.clientY - r.top;
+  const k = Math.min(8, Math.max(0.1, tf.k * Math.exp(-ev.deltaY * 0.0015)));
+  tf.x = mx - (mx - tf.x) * (k / tf.k);
+  tf.y = my - (my - tf.y) * (k / tf.k);
+  tf.k = k; touched = true;
+  applyTf(); paint();
+}, { passive: false });
+
+function fillTable() {
+  const table = document.getElementById('table');
+  table.replaceChildren();
+  const head = html('tr', '', html('thead', '', table));
+  ['Package', 'Requires', 'Constraint', 'Locked', 'Scope', 'Declared in']
+    .forEach(h => html('th', h, head));
+  const body = html('tbody', '', table);
+  for (const e of vEdges) {
+    const row = html('tr', '', body);
+    [e.a.label, e.b.label, e.constraint, e.locked, e.scope, e.source]
+      .forEach(c => html('td', c, row));
+  }
+}
+
+const q = document.getElementById('q');
+q.addEventListener('input', () => { query = q.value; search(); paint(); });
+document.addEventListener('keydown', ev => {
+  if (ev.key !== 'Escape') return;
+  pinned.clear(); q.value = ''; query = ''; found = new Set(); paint();
+});
+document.getElementById('fit').addEventListener('click', () => { touched = false; fit(); });
+document.getElementById('shake').addEventListener('click', () => { touched = false; reheat(1); });
+
+// Filters. A filter that nothing can use stays hidden.
+const controls = [
+  ['ext', allNodes.some(n => !n.local)],
+  ['dev', allEdges.some(e => e.scope === 'dev')],
+  ['plat', allEdges.some(e => e.scope === 'platform')],
+];
+for (const [k, usable] of controls) {
+  const box = document.getElementById('f-' + k);
+  box.checked = filters[k];
+  document.getElementById('l-' + k).hidden = !usable;
+  box.addEventListener('change', () => { filters[k] = box.checked; draw(); });
+}
+
+// Legend.
+const legend = document.getElementById('legend');
+function key(label, drawKey) {
+  const s = html('span', '', legend);
+  const k = el('svg', { width: 26, height: 14 });
+  drawKey(k);
+  s.appendChild(k);
+  s.appendChild(document.createTextNode(label));
+}
+for (const eco of ECOS.filter(e => allNodes.some(n => n.eco === e))) {
+  key(eco, k => el('circle', { cx: 13, cy: 7, r: 6, fill: slot(eco) }, k));
+}
+key('local project', k => el('circle', { cx: 13, cy: 7, r: 6, fill: 'var(--ink2)' }, k));
+key('external package', k => el('circle', { cx: 13, cy: 7, r: 5, fill: 'none',
+  stroke: 'var(--ink2)', 'stroke-width': 2 }, k));
+key('requires', k => {
+  el('line', { x1: 1, x2: 20, y1: 7, y2: 7, stroke: 'var(--ink2)', 'stroke-width': 1.2 }, k);
+  el('path', { d: 'M17 3 L25 7 L17 11 z', fill: 'var(--ink2)' }, k);
+});
+key('dev only', k => {
+  el('line', { x1: 1, x2: 20, y1: 7, y2: 7, stroke: 'var(--ink2)', 'stroke-width': 1.2,
+    'stroke-dasharray': '4 3' }, k);
+  el('path', { d: 'M17 3 L25 7 L17 11 z', fill: 'var(--ink2)' }, k);
+});
+
+draw();
+})();
+</script>
+</body>
+</html>

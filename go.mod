@@ -1,5 +1,5 @@
 module go.bfi.io/yourorg/trace_depend
 
-go 1.13
+go 1.18
 
-require github.com/stretchr/testify v1.7.0
+require github.com/BurntSushi/toml v1.6.0
